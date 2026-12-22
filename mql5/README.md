@@ -5,8 +5,10 @@ It runs inside MT5 on a chart and places the trades itself.
 
 | File | What it is |
 |---|---|
-| `TradeBot.mq5` | the Expert Advisor: orders, money management, chart drawings, panel |
+| `TradeBot.mq5` | the Expert Advisor: orders, money management |
 | `TradeBotCore.mqh` | the analysis it shares with the parity check: swings, zones, trendlines, order blocks, setups |
+| `TradeBotView.mqh` | what it draws: zones, the setup (entry, stop, target), the panel, alerts |
+| `TradeBotView.mq5` | an indicator that draws the same on any chart and never trades (below) |
 | `TradeBotParity.mq5` | a script that checks the EA's analysis against the Python bot (below) |
 
 > **Compiled, but not traded yet.** It compiles in MetaEditor (MT5 build 6246) with 0 errors and
@@ -17,10 +19,23 @@ It runs inside MT5 on a chart and places the trades itself.
 ## Install
 
 1. In MT5: **File > Open Data Folder**, then go to `MQL5/Experts/`.
-2. Copy `TradeBot.mq5` **and** `TradeBotCore.mqh` there (the EA includes the core).
+2. Copy `TradeBot.mq5`, `TradeBotCore.mqh` **and** `TradeBotView.mqh` there (the EA includes both).
 3. In MT5, open MetaEditor (F4). Open `TradeBot.mq5` and press **Compile** (F7). The **Errors** tab at
    the bottom must say `0 errors`.
 4. Back in MT5, the EA appears under **Navigator > Expert Advisors**. Turn on **Algo Trading** in the toolbar.
+
+## See the opportunities on every chart (TradeBotView)
+
+`TradeBotView.mq5` is an indicator: it runs the bot's analysis and draws the trade plan (the zone to
+trade from with its stop and target), a live setup (**ENTER HERE** with entry, stop and target) and
+the panel, but it places no orders. Its defaults are the live bot's t1 settings (gold M5).
+
+1. Copy `TradeBotView.mq5`, `TradeBotCore.mqh` and `TradeBotView.mqh` to `MQL5/Indicators/` and compile.
+2. Drag **TradeBotView** from **Navigator > Indicators** onto a chart.
+3. To have it on every chart you open: right-click the chart > **Templates > Save Template**, and save it
+   as `default`. New charts open with the default template.
+
+On a chart where the TradeBot EA runs, it stays hidden, as the EA draws the same itself.
 
 ## Run it on a demo account
 
