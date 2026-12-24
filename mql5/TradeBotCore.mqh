@@ -68,7 +68,7 @@ struct Config
   };
 
 struct Pivot  { int index; double price; int kind; int confirmed; };          // kind +1 swing high, -1 swing low
-struct Zone   { double lo; double hi; int touches; };
+struct Zone   { double lo; double hi; int touches; int last; };   // last: index of its latest swing (in the candles it was built from)
 struct Line   { int i1; double p1; int i2; double p2; int kind; int broken; int touches; int lastTouch; bool htf; };
                                                                               // kind +1 rising support, -1 falling resistance
 struct OBlock { int kind; int index; double lo; double hi; int created; int invalid; }; // kind +1 bullish
@@ -107,6 +107,7 @@ int      biasE = 0, biasH = 0, direction = 0;
 CPattern PAT[];
 FBreak   FB[];                                                                // fake breaks, most recent first                                                               // chart patterns alive now
 string   candleName = "";  int candleSide = 0;                                // candlestick pattern on the last candle
+bool     gIntactOnly = false;   // plans: only zones no candle has closed through since their last swing (display option)
 int      gHistoryBars = 5000, gHTFHistoryBars = 1000;                         // candles analysed
 
 //+------------------------------------------------------------------+
@@ -288,7 +289,7 @@ void BuildLevels(const Pivot &piv[], int np, const double &atr[], double tolATR,
       if(touches[k] >= minTouches)
         {
          ArrayResize(out, m + 1);
-         out[m].lo = lo[k]; out[m].hi = hi[k]; out[m].touches = touches[k];
+         out[m].lo = lo[k]; out[m].hi = hi[k]; out[m].touches = touches[k]; out[m].last = last[k];
          m++;
         }
   }
@@ -1082,6 +1083,23 @@ double PlanTarget(int side, double entry, double stop, int t)
    return target;
   }
 
+// No chart candle closed through the zone (below it for a buy zone, above it for a sell zone) since
+// its last swing. htf: the zone was built from the higher-timeframe candles RH.
+bool ZoneIntact(const Zone &z, int side, bool htf, int t)
+  {
+   int from = z.last + 1;
+   if(htf)
+     {
+      if(z.last < 0 || z.last >= NH) return true;
+      datetime after = RH[z.last].time + PeriodSeconds(C.htf);
+      from = t + 1;
+      for(int i = t; i >= 0 && R[i].time >= after; i--) from = i;
+     }
+   for(int i = MathMax(0, from); i <= t; i++)
+      if(side == 1 ? R[i].close < z.lo : R[i].close > z.hi) return false;
+   return true;
+  }
+
 void AddPlan(ZPlan &out[], const Zone &z, int side, bool htf, bool backed, int t, double maxATR)
   {
    double a = A[t], c = R[t].close;
@@ -1099,6 +1117,8 @@ void AddPlan(ZPlan &out[], const Zone &z, int side, bool htf, bool backed, int t
       p.why = "against the " + BiasName(direction) + "trend";
    else if(p.rr < C.minRR)
       p.why = StringFormat("R:R %.1f (min %g)", p.rr, C.minRR);
+   else if(gIntactOnly && !ZoneIntact(z, side, htf, t))
+      p.why = "broken since its last swing";
    p.tradable = (p.why == "");
    int k = ArraySize(out);
    ArrayResize(out, k + 1);

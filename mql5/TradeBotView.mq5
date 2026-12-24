@@ -54,6 +54,8 @@ input bool     InpDraw            = true;           // Draw zones, trendlines, o
 input bool     InpPanel           = true;           // Show the panel
 input bool     InpFullDetail      = false;          // Show full analysis (patterns, swing labels, every fake break, every panel row)
 input bool     InpHideUnderEA     = true;           // Stay hidden on a chart where the TradeBot EA already draws
+input bool     InpIntactOnly      = true;           // Only valid zones: hide a zone once a candle has closed through it
+input int      InpBrokenBars      = 6;              // Candles a broken zone stays marked BROKEN on the chart
 
 input group "Alerts"
 input bool     InpAlertPopup      = false;          // Pop-up and sound: break, fake break, trend change, new setup
@@ -70,6 +72,54 @@ string   lastNote = "";
 datetime lastBar = 0;
 int      htfWaits = 0;                                 // tries while the higher timeframe loads
 
+// the zone shown last candle, and one that price has just closed through (marked BROKEN for a while)
+double   shownLo = 0, shownHi = 0;
+int      shownSide = 0;
+double   brokenLo = 0, brokenHi = 0;
+int      brokenSide = 0, brokenLeft = 0;
+string   brokenNote = "";
+
+// The zone the chart shows now: the live setup's zone, else the best plan's.
+void CurrentZone(double &lo, double &hi, int &side)
+  {
+   lo = 0; hi = 0; side = 0;
+   if(armed && armedSig.zoneHi > 0) { lo = armedSig.zoneLo; hi = armedSig.zoneHi; side = armedSig.side; return; }
+   if(armed && armedSig.htfHi > 0)  { lo = armedSig.htfLo;  hi = armedSig.htfHi;  side = armedSig.side; return; }
+   ZPlan plans[];
+   PlanZones(plans);
+   int b = BestPlan(plans);
+   if(b >= 0) { lo = plans[b].lo; hi = plans[b].hi; side = plans[b].side; }
+  }
+
+// Price closed through the zone shown on the last candle: mark it BROKEN so it isn't traded.
+void CheckBroken(bool newBar)
+  {
+   int t = N - 1;
+   if(newBar && brokenLeft > 0) brokenLeft--;
+   if(newBar && shownSide != 0 && (shownSide == 1 ? R[t].close < shownLo : R[t].close > shownHi))
+     {
+      brokenLo = shownLo; brokenHi = shownHi; brokenSide = shownSide; brokenLeft = MathMax(1, InpBrokenBars);
+      brokenNote = StringFormat("%s ZONE %s-%s BROKEN at %s - plan cancelled, don't trade it",
+                                brokenSide == 1 ? "BUY" : "SELL", PS(brokenLo), PS(brokenHi), PS(R[t].close));
+      if(armed && armedSig.side == brokenSide) armed = false;
+      Notify(brokenNote);
+     }
+   if(brokenLeft <= 0) brokenNote = "";
+  }
+
+void DrawBroken()
+  {
+   if(!InpDraw || brokenLeft <= 0 || N < 2) return;
+   int t = N - 1, sec = PeriodSeconds(PERIOD_CURRENT);
+   color g = C'150,150,150';
+   Rect(PFX + "brk", R[MathMax(0, t - 60)].time, brokenLo, R[t].time + 12 * sec, brokenHi, g, false, 1);
+   ObjectSetInteger(0, PFX + "brk", OBJPROP_STYLE, STYLE_DOT);
+   Text(PFX + "brkT", R[MathMax(0, t - 60)].time, brokenSide == 1 ? brokenLo : brokenHi,
+        (brokenSide == 1 ? "BUY" : "SELL") + string(" ZONE BROKEN - not valid"), g,
+        brokenSide == 1 ? ANCHOR_LEFT_UPPER : ANCHOR_LEFT_LOWER, 8, "Arial Bold");
+   ChartRedraw(0);
+  }
+
 void LoadConfig()
   {
    C.htf = InpHTF; C.pivot = InpPivot; C.htfPivot = InpHTFPivot; C.minConfluence = InpMinConfluence;
@@ -81,6 +131,7 @@ void LoadConfig()
    ApplyPreset((int)InpPreset);   // Scalp/Swing overwrite the inputs
    C.sniperPct = 0;
    C.fvg = InpFVG; C.fvgMinATR = InpFVGMinATR; C.fvgMaxAge = InpFVGMaxAge;
+   gIntactOnly = InpIntactOnly;
    gHistoryBars = InpHistoryBars;
    gHTFHistoryBars = InpHTFHistoryBars;
   }
@@ -95,7 +146,7 @@ bool EAOnChart()
 // What the panel's STATUS row says.
 string ViewStatus()
   {
-   string s = "display only - no orders";
+   string s = brokenNote != "" ? brokenNote + "  -  display only" : "display only - no orders";
    ENUM_TIMEFRAMES want = (InpPreset == PRESET_SWING) ? PERIOD_H4 : PERIOD_M5;
    if(Period() != want)
       s += StringFormat("  -  settings tuned for %s, this chart is %s", StringSubstr(EnumToString(want), 7),
@@ -135,6 +186,7 @@ bool Refresh()
    lastBar = bar0;
 
    if(armed && newBar && --armedBarsLeft <= 0) armed = false;
+   CheckBroken(newBar);
    Signal s;
    ClearSignal(s);
    bool haveSignal = Setup(1, s) || Setup(-1, s);
@@ -147,7 +199,9 @@ bool Refresh()
      }
    CheckAlerts(s, haveSignal);
    Draw(s, haveSignal);
+   DrawBroken();
    Panel(s, haveSignal, ViewStatus());
+   CurrentZone(shownLo, shownHi, shownSide);
    return true;
   }
 
